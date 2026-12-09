@@ -1,7 +1,7 @@
 import "package:flutter/material.dart";
-import 'dart:io';
-import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
+// import 'dart:io';
+// import 'package:flutter/services.dart' show rootBundle;
+// import 'package:path_provider/path_provider.dart';
 import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
 import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
 import 'package:ar_flutter_plugin/datatypes/node_types.dart';
@@ -21,6 +21,8 @@ class ARScreen extends StatefulWidget {
   State<ARScreen> createState() => _ARScreenState();
 }
 
+List<Map<String, dynamic>> _hiddenFurnitureData = [];
+
 class _ARScreenState extends State<ARScreen> {
   ARSessionManager? arSessionManager;
   ARObjectManager? arObjectManager;
@@ -37,7 +39,6 @@ class _ARScreenState extends State<ARScreen> {
     super.initState();
     _requestCameraPermission();
   }
-  List<Map<String, dynamic>> _hiddenFurnitureData = [];
 
   Future<void> _requestCameraPermission() async {
     final status = await Permission.camera.request();
@@ -80,21 +81,24 @@ class _ARScreenState extends State<ARScreen> {
     arObjectManager!.onNodeTap = _onNodeTapped;
   }
   
-  Future<String> _getLocalPath(String assetPath) async {
-    final byteData = await rootBundle.load(assetPath);
-    final fileName = assetPath.split('/').last;
-    final tempDir = await getTemporaryDirectory();
-    final file = File('${tempDir.path}/$fileName');
+  // Future<String> _getLocalPath(String assetPath) async {
+  //   final byteData = await rootBundle.load(assetPath);
+  //   final fileName = assetPath.split('/').last;
+  //   final tempDir = await getTemporaryDirectory();
+  //   final file = File('${tempDir.path}/$fileName');
     
-    await file.writeAsBytes(
-      byteData.buffer.asUint8List(byteData.offsetInBytes, byteData.lengthInBytes),
-    );
+  //   if (!await file.exists()) {
+  //     final byteData = await rootBundle.load(assetPath);
+  //     await file.writeAsBytes(
+  //       byteData.buffer.asUint8List(byteData.offsetInBytes, byteData.lengthInBytes),
+  //     );
+  //   };
     
-    return file.path; 
-  }
+  //   return file.path; 
+  // }
 
   Future<void> _onPlaneTapped(List<dynamic> hitTestResults) async {
-    if (_selectedFurniture == null) {
+    if (_selectedFurniture == null || !_is3DVisible) {
       setState(() {
         _statusMessage = 'Pilih furniture di bawah terlebih dahulu';
       });
@@ -108,17 +112,26 @@ class _ARScreenState extends State<ARScreen> {
     });
 
     try {
-      Vector3 tapPosition = Vector3(0, 0, -1.0); 
+      Vector3 tapPosition = Vector3(0, -3, -1.0); 
       
-      if (hitTestResults.first is Map) {
-        final posMap = hitTestResults.first['position'];
-        tapPosition = Vector3(
-          (posMap['x'] as num).toDouble(),
-          (posMap['y'] as num).toDouble(),
-          (posMap['z'] as num).toDouble(),
-        );
+      try {
+        final firstHit = hitTestResults.first;
+        if (firstHit is Map) {
+          final pos = firstHit['position'];
+          if (pos is Map) {
+            tapPosition = Vector3(
+              (pos['x'] as num).toDouble(),
+              (pos['y'] as num).toDouble(),
+              (pos['z'] as num).toDouble(),
+            );
+          }
+        }
+      } catch (e) {
+        print("Gagal memuat posisi titik, menggunakan posisi default: $e");
       }
 
+      tapPosition.y -= 0.3;
+      
       final newNode = ARNode(
         type: NodeType.webGLB, 
         uri: _selectedFurniture!.webUrl,
@@ -180,21 +193,24 @@ class _ARScreenState extends State<ARScreen> {
       return;
     }
     try {
-      final currentPosition = _selectedNode!.position.clone();
-      final newPosition = currentPosition + offset;
-
       await arObjectManager!.removeNode(_selectedNode!);
-      _selectedNode!.position = newPosition;
       
-      final success = await arObjectManager!.addNode(_selectedNode!);
+      final movedNode = ARNode(
+        type: _selectedNode!.type,
+        uri: _selectedNode!.uri,
+        name: "moved_${DateTime.now().millisecondsSinceEpoch}",
+        scale: _selectedNode!.scale,
+        position: _selectedNode!.position + offset, 
+      );
+      final success = await arObjectManager!.addNode(movedNode);
       
       if (success == true) {
-        _showSnackBar('Furniture dipindahkan', Colors.blue);
-      } else {
-        _showSnackBar('Gagal memindahkan furniture', Colors.red);
+        _placedNodes.remove(_selectedNode);
+        _placedNodes.add(movedNode);
+        _selectedNode = movedNode; 
       }
     } catch (e) {
-      _showSnackBar('Error saat memindahkan: $e', Colors.red);
+      _showSnackBar('Gagal menggeser: $e', Colors.red);
     }
   }
 
@@ -209,46 +225,15 @@ class _ARScreenState extends State<ARScreen> {
       final radians = angleDegrees * 3.14159 / 180;
 
       final rotationMatrix = Matrix3.rotationY(radians);
-      final newRotation = currentRotation * rotationMatrix;
+      final newRotation = rotationMatrix * currentRotation;
 
       await arObjectManager!.removeNode(_selectedNode!);
       _selectedNode!.rotation = newRotation;
       final success = await arObjectManager!.addNode(_selectedNode!);
 
-      if (success == true) {
-        _showSnackBar('Furniture diputar ${angleDegrees}°', Colors.blue);
-      }
+      if (success == true) {}
     } catch (e) {
       _showSnackBar('Error saat memutar: $e', Colors.red);
-    }
-  }
-
-  Future<void> _scaleNode(double scaleFactor) async {
-    if (_selectedNode == null) {
-      _showSnackBar('Pilih furniture terlebih dahulu untuk mengubah skala', Colors.orange);
-      return;
-    }
-
-    try {
-      final currentScale = _selectedNode!.scale.clone();
-      final newScale = currentScale * scaleFactor;
-
-      final clampedScale = Vector3(
-        newScale.x.clamp(0.1, 3.0),
-        newScale.y.clamp(0.1, 3.0),
-        newScale.z.clamp(0.1, 3.0),
-      );
-
-      await arObjectManager!.removeNode(_selectedNode!);
-      _selectedNode!.scale = clampedScale;
-      final success = await arObjectManager!.addNode(_selectedNode!);
-
-      if (success == true) {
-        final scalePercent = (clampedScale.x * 100).round();
-        _showSnackBar('Skala: $scalePercent%', Colors.blue);
-      }
-    } catch (e) {
-      _showSnackBar('Error saat mengubah skala: $e', Colors.red);
     }
   }
   
@@ -257,9 +242,9 @@ class _ARScreenState extends State<ARScreen> {
 
     try {
       await arObjectManager!.removeNode(_selectedNode!);
-      _selectedNode!.position = Vector3(0, 0, -1.0);
+      _selectedNode!.position = Vector3(0, -3, -1.0);
       _selectedNode!.rotation = Matrix3.identity();
-      _selectedNode!.scale = Vector3.all(1.0);
+      _selectedNode!.scale = Vector3.all(_selectedFurniture!.defaultScale);
       await arObjectManager!.addNode(_selectedNode!);
       
       _showSnackBar('Furniture direset ke posisi awal', Colors.green);
@@ -286,7 +271,7 @@ class _ARScreenState extends State<ARScreen> {
     });
 
     if (_is3DVisible) {
-      _showSnackBar('Menampilkan kembali furniture...', Colors.blue);
+      _showSnackBar('Menampilkan kembali furniture', Colors.blue);
       
       for (var data in _hiddenFurnitureData) {
         final newNode = ARNode(
@@ -306,7 +291,7 @@ class _ARScreenState extends State<ARScreen> {
       _hiddenFurnitureData.clear(); 
       
     } else {
-      _showSnackBar('Menyembunyikan furniture (Mode Bandingkan)', Colors.orange);
+      _showSnackBar('Menyembunyikan furniture', Colors.orange);
       
       for (var node in _placedNodes) {
         _hiddenFurnitureData.add({
@@ -314,7 +299,7 @@ class _ARScreenState extends State<ARScreen> {
           'type': node.type,
           'uri': node.uri,
           'position': node.position.clone(),
-          'rotation': node.rotation.clone(),
+          'rotation': null,
           'scale': node.scale.clone(),
         });
         
@@ -363,7 +348,24 @@ class _ARScreenState extends State<ARScreen> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  _buildCircleButton(icon: _is3DVisible ? Icons.visibility : Icons.visibility_off, onTap: _toggle3DVisibility),
+                  
+                  GestureDetector(
+                    onTap: _toggle3DVisibility,
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: _is3DVisible ? const Color(0xFF175C25) : Colors.grey.shade700,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withOpacity(0.3)),
+                      ),
+                      child: Icon(
+                        _is3DVisible ? Icons.visibility : Icons.visibility_off,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -372,20 +374,111 @@ class _ARScreenState extends State<ARScreen> {
           if (_selectedNode != null)
             Positioned(
               bottom: 130,
-              left: 16, right: 16,
+              right: 12,
               child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: Colors.black.withOpacity(0.75), borderRadius: BorderRadius.circular(20)),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: Colors.white.withOpacity(0.2)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.3),
+                      blurRadius: 8,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _buildIconButton(icon: Icons.rotate_left, onTap: () => _rotateNode(-15)),
-                    _buildIconButton(icon: Icons.zoom_out, onTap: () => _scaleNode(0.9)),
-                    _buildIconButton(icon: Icons.refresh, onTap: _resetNode),
-                    // _buildIconButton(icon: Icons.center_focus_strong, onTap: () { /* Bisa tambah reset */ }),
-                    _buildIconButton(icon: Icons.zoom_in, onTap: () => _scaleNode(1.1)),
-                    _buildIconButton(icon: Icons.rotate_right, onTap: () => _rotateNode(15)),
-                    _buildIconButton(icon: Icons.delete_outline, onTap: _deleteSelectedNode, isDanger: true),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildDpadButton(
+                          icon: Icons.rotate_left,
+                          onTap: () => _rotateNode(-30),
+                          label: 'Putar Kiri',
+                        ),
+                        const SizedBox(width: 8),
+                        _buildDpadButton(
+                          icon: Icons.arrow_upward,
+                          onTap: () => _moveNode(Vector3(0, 0, -0.2)),
+                          label: 'Maju',
+                          isPrimary: true,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildDpadButton(
+                          icon: Icons.rotate_right,
+                          onTap: () => _rotateNode(30),
+                          label: 'Putar Kanan',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildDpadButton(
+                          icon: Icons.arrow_back,
+                          onTap: () => _moveNode(Vector3(-0.2, 0, 0)),
+                          label: 'Geser Kiri',
+                          isPrimary: true,
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF175C25),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF175C25).withOpacity(0.5),
+                                blurRadius: 6,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                          child: const Icon(Icons.center_focus_strong, color: Colors.white, size: 20),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildDpadButton(
+                          icon: Icons.arrow_forward,
+                          onTap: () => _moveNode(Vector3(0.2, 0, 0)),
+                          label: 'Geser Kanan',
+                          isPrimary: true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildDpadButton(
+                          icon: Icons.refresh,
+                          onTap: _resetNode,
+                          label: 'Reset',
+                        ),
+                        const SizedBox(width: 8),
+                        _buildDpadButton(
+                          icon: Icons.arrow_downward,
+                          onTap: () => _moveNode(Vector3(0, 0, 0.2)),
+                          label: 'Mundur',
+                          isPrimary: true,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildDpadButton(
+                          icon: Icons.delete_outline,
+                          onTap: _deleteSelectedNode,
+                          label: 'Hapus',
+                          isDanger: true,
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -463,6 +556,67 @@ class _ARScreenState extends State<ARScreen> {
         width: 44, height: 44,
         decoration: BoxDecoration(color: isDanger ? Colors.red.withOpacity(0.3) : Colors.white.withOpacity(0.15), shape: BoxShape.circle),
         child: Icon(icon, color: isDanger ? Colors.redAccent : Colors.white, size: 22),
+      ),
+    );
+  }
+
+  Widget _buildDpadButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    required String label,
+    bool isPrimary = false,
+    bool isDanger = false,
+    double size = 44,
+  }) {
+    Color bgColor;
+    Color iconColor;
+    
+    if (isDanger) {
+      bgColor = Colors.red.withOpacity(0.3);
+      iconColor = Colors.redAccent;
+    } else if (isPrimary) {
+      bgColor = const Color(0xFF175C25).withOpacity(0.6);
+      iconColor = Colors.white;
+    } else {
+      bgColor = Colors.white.withOpacity(0.15);
+      iconColor = Colors.white;
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: bgColor,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isDanger ? Colors.redAccent.withOpacity(0.5) : Colors.white.withOpacity(0.3),
+                width: 1.5,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.2),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(icon, color: iconColor, size: size * 0.45),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(
+              color: isDanger ? Colors.redAccent : Colors.white.withOpacity(0.8),
+              fontSize: 9,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
       ),
     );
   }
