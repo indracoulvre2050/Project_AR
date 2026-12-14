@@ -112,7 +112,7 @@ class _ARScreenState extends State<ARScreen> {
     });
 
     try {
-      Vector3 tapPosition = Vector3(0, -3, -1.0); 
+      Vector3 tapPosition = Vector3(0, 0, -1.0); 
       
       try {
         final firstHit = hitTestResults.first;
@@ -242,7 +242,7 @@ class _ARScreenState extends State<ARScreen> {
 
     try {
       await arObjectManager!.removeNode(_selectedNode!);
-      _selectedNode!.position = Vector3(0, -3, -1.0);
+      _selectedNode!.position = Vector3(0, 0, -1.0);
       _selectedNode!.rotation = Matrix3.identity();
       _selectedNode!.scale = Vector3.all(_selectedFurniture!.defaultScale);
       await arObjectManager!.addNode(_selectedNode!);
